@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ZioZio Auto Byte Patcher</title>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #0d0d0d; color: #fff; padding: 20px; display: flex; justify-content: center; }
+        .container { background: #1a1a1a; padding: 25px; border-radius: 12px; box-shadow: 0 0 20px rgba(0, 255, 128, 0.1); width: 100%; max-width: 500px; border: 1px solid #333; }
+        h1 { text-align: center; color: #00ff80; text-transform: uppercase; font-size: 22px; }
+        .form-group { margin-bottom: 15px; background: #111; padding: 15px; border-radius: 8px; border: 1px solid #222;}
+        label { display: block; margin-bottom: 8px; color: #aaa; font-size: 14px; }
+        input[type="file"] { width: 100%; color: #fff; margin-bottom: 10px; }
+        input[type="text"] { width: 100%; padding: 10px; background: #222; border: 1px solid #444; color: #00ff80; border-radius: 6px; font-family: monospace; }
+        button { width: 100%; padding: 15px; background: #00ff80; color: #000; border: none; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        button:hover { background: #00cc66; }
+        button:disabled { background: #555; color: #888; cursor: not-allowed; }
+        .log-box { background: #000; border: 1px solid #333; padding: 15px; height: 150px; overflow-y: auto; margin-top: 20px; font-family: monospace; font-size: 12px; color: #00ff80; border-radius: 6px; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>ZioZio Auto Patcher</h1>
+    
+    <div class="form-group">
+        <label>1. Upload file gốc (ví dụ: assetindexer)</label>
+        <input type="file" id="fileInput">
+    </div>
+
+    <div class="form-group">
+        <label>2. Cấu hình Patch (Mặc định đã set sẵn)</label>
+        <label style="font-size:12px; color:#666;">Spine Scale (0.000001)</label>
+        <input type="text" id="spineScale" value="0.000001">
+        
+        <label style="font-size:12px; color:#666; margin-top:10px;">Head Scale (15.0)</label>
+        <input type="text" id="headScale" value="15.0">
+    </div>
+
+    <button id="btnPatch" onclick="processFile()" disabled>⚡ TỰ ĐỘNG PATCH & TẢI XUỐNG ⚡</button>
+
+    <div class="log-box" id="log">> Vui lòng chọn file...</div>
+</div>
+
+<script>
+    const fileInput = document.getElementById('fileInput');
+    const btnPatch = document.getElementById('btnPatch');
+    const logBox = document.getElementById('log');
+    
+    let originalFile = null;
+
+    function log(msg) {
+        logBox.innerHTML += `\n> ${msg}`;
+        logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    // Kích hoạt nút khi có file
+    fileInput.addEventListener('change', (e) => {
+        originalFile = e.target.files[0];
+        if (originalFile) {
+            btnPatch.disabled = false;
+            log(`Đã chọn file: ${originalFile.name} (${(originalFile.size / 1024 / 1024).toFixed(2)} MB)`);
+        }
+    });
+
+    // Chuyển số thực (Float) sang mảng 4 Bytes (Little Endian)
+    function floatToBytes(num) {
+        const buffer = new ArrayBuffer(4);
+        const view = new DataView(buffer);
+        view.setFloat32(0, num, true); // true = Little Endian
+        return new Uint8Array(buffer);
+    }
+
+    // Tìm chuỗi string trong mảng Uint8Array
+    function findString(bytes, searchString) {
+        const searchBytes = new TextEncoder().encode(searchString);
+        const searchLen = searchBytes.length;
+        
+        for (let i = 0; i <= bytes.length - searchLen; i++) {
+            let match = true;
+            for (let j = 0; j < searchLen; j++) {
+                if (bytes[i + j] !== searchBytes[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return i;
+        }
+        return -1;
+    }
+
+    async function processFile() {
+        if (!originalFile) return;
+        btnPatch.disabled = true;
+        logBox.innerHTML = "> Bắt đầu quá trình Patch...";
+        
+        // Đọc file thành mảng byte
+        const arrayBuffer = await originalFile.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuffer);
+        
+        log(`Đã load file vào bộ nhớ (${bytes.length} bytes)`);
+
+        // Lấy thông số từ ô input
+        const spineVal = parseFloat(document.getElementById('spineScale').value);
+        const headVal = parseFloat(document.getElementById('headScale').value);
+
+        // --- PATCH SPINE ---
+        const spineIdx = findString(bytes, "bone_Spine");
+        if (spineIdx !== -1) {
+            log(`[+] Tìm thấy bone_Spine tại vị trí: 0x${spineIdx.toString(16)}`);
+            // Trong Unity, Scale thường nằm ngay trước hoặc sau tên (tùy struct), tao lùi 0x20 bytes
+            // Nếu ko ăn, mày thử lùi 0x10 hoặc 0x30
+            const scaleOffset = spineIdx - 32; 
+            if (scaleOffset > 0) {
+                const spineBytes = floatToBytes(spineVal);
+                bytes.set(spineBytes, scaleOffset);
+                bytes.set(spineBytes, scaleOffset + 4);
+                bytes.set(spineBytes, scaleOffset + 8);
+                log(`[+] Đã ghi đè Scale Spine thành ${spineVal}`);
+            }
+        } else {
+            log(`[-] Không tìm thấy bone_Spine!`);
+        }
+
+        // --- PATCH HEAD ---
+        const headIdx = findString(bytes, "bone_Head");
+        if (headIdx !== -1) {
+            log(`[+] Tìm thấy bone_Head tại vị trí: 0x${headIdx.toString(16)}`);
+            const scaleOffset = headIdx - 32; 
+            if (scaleOffset > 0) {
+                const headBytes = floatToBytes(headVal);
+                bytes.set(headBytes, scaleOffset);
+                bytes.set(headBytes, scaleOffset + 4);
+                bytes.set(headBytes, scaleOffset + 8);
+                log(`[+] Đã ghi đè Scale Head thành ${headVal}`);
+            }
+        } else {
+            log(`[-] Không tìm thấy bone_Head!`);
+        }
+
+        log(`[+] Đang đóng gói file mới...`);
+        
+        // Tạo file mới và tự động tải xuống
+        const patchedBlob = new Blob([bytes], { type: 'application/octet-stream' });
+        const downloadUrl = URL.createObjectURL(patchedBlob);
+        
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.download = originalFile.name; // Giữ nguyên tên file gốc
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(downloadUrl);
+        
+        log(`[+] HOÀN TẤT! File đã được tải xuống với tên: ${originalFile.name}`);
+        btnPatch.disabled = false;
+    }
+</script>
+
+</body>
+</html>
